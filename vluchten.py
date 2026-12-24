@@ -8,16 +8,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
+from itertools import product
 
 # ---------- INSTELLINGEN: pas dit aan ----------
-VAN = "AMS,NRN,FMO"      # Schiphol, Weeze, Munster
+VANAF = ["AMS", "NRN,FMO"]  # apart, zo zie je Schiphol altijd (NRN=Weeze, FMO=Munster)
 NAAR = "VLC,ALC"         # Valencia, Alicante
 MAX_PRIJS = 90           # melding als de prijs hieronder of gelijk is (euro, p.p.)
 RETOUR = True            # False = enkele reis
 VERTREKDAG = 4           # 0=maandag ... 4=vrijdag ... 6=zondag
 NACHTEN = 7              # hoe lang je blijft (alleen bij retour)
 VANAF_WEKEN = 2          # eerste vertrek over zoveel weken
-AANTAL_WEKEN = 7         # zoveel vertrekdatums (= zoveel zoekopdrachten per run)
+AANTAL_WEKEN = 7         # zoveel weken vooruit
+VASTE_DATUMS = ["2027-04-23", "2027-04-30", "2027-05-07"]  # vrijdagen rond 1 mei
+OM_DE_DAGEN = 3          # automatisch checken om de 3 dagen (gratis limiet SerpApi)
 ALLEEN_DIRECT = True     # geen overstappen
 # -----------------------------------------------
 
@@ -30,16 +33,17 @@ KOLOMMEN = ["gecheckt", "heen", "terug", "prijs", "van", "naar", "maatschappij",
 def datums():
     start = date.today() + timedelta(weeks=VANAF_WEKEN)
     start += timedelta(days=(VERTREKDAG - start.weekday()) % 7)
-    for week in range(AANTAL_WEKEN):
-        heen = start + timedelta(weeks=week)
-        terug = heen + timedelta(days=NACHTEN) if RETOUR else None
-        yield heen, terug
+    vertrek = {start + timedelta(weeks=week) for week in range(AANTAL_WEKEN)}
+    vertrek |= {date.fromisoformat(d) for d in VASTE_DATUMS}
+    for heen in sorted(vertrek):
+        if heen > date.today():
+            yield heen, heen + timedelta(days=NACHTEN) if RETOUR else None
 
 
-def zoek(heen, terug):
+def zoek(van, heen, terug):
     params = {
         "engine": "google_flights",
-        "departure_id": VAN,
+        "departure_id": van,
         "arrival_id": NAAR,
         "outbound_date": heen.isoformat(),
         "type": "1" if terug else "2",
@@ -79,12 +83,12 @@ def goedkoopste(data):
 
 
 def vorige_laagste():
-    """Laagste prijs die eerder is gezien, per datumcombinatie."""
+    """Laagste prijs die eerder is gezien, per datum en vertrekgroep."""
     laagste = {}
     if os.path.exists(BESTAND):
         with open(BESTAND, newline="", encoding="utf-8") as f:
             for rij in csv.DictReader(f):
-                sleutel = (rij["heen"], rij["terug"])
+                sleutel = (rij["heen"], rij["terug"], rij["van"] == "AMS")
                 laagste[sleutel] = min(int(rij["prijs"]), laagste.get(sleutel, 10**9))
     return laagste
 
@@ -116,19 +120,19 @@ def meld(tekst, link):
 def check():
     eerder = vorige_laagste()
     gelukt = 0
-    for heen, terug in datums():
+    for (heen, terug), van in product(datums(), VANAF):
         terug_tekst = terug.isoformat() if terug else ""
         periode = f"{heen:%d-%m}" + (f" t/m {terug:%d-%m}" if terug else "")
-        data = zoek(heen, terug)
+        data = zoek(van, heen, terug)
         beste = goedkoopste(data)
         if not beste:
-            print(f"{periode}: niks gevonden. {data.get('error', '')}")
+            print(f"{periode} vanaf {van}: niks gevonden. {data.get('error', '')}")
             continue
         gelukt += 1
         regel = (f"{periode}: EUR {beste['prijs']} {beste['van']}->{beste['naar']} "
                  f"({beste['maatschappij']})")
         print(regel)
-        oud = eerder.get((heen.isoformat(), terug_tekst))
+        oud = eerder.get((heen.isoformat(), terug_tekst, van == "AMS"))
         # Alleen melden als het onder je max is EN goedkoper dan ooit, dus geen spam.
         if beste["prijs"] <= MAX_PRIJS and (oud is None or beste["prijs"] < oud):
             meld(regel, beste["link"])
@@ -140,6 +144,9 @@ def check():
 if __name__ == "__main__":
     if not API_KEY:
         sys.exit("Geen SERPAPI_KEY ingesteld. Zie LEESMIJ.md.")
+    # GitHub start elke dag; alleen om de paar dagen echt zoeken. Zelf starten werkt altijd.
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and date.today().toordinal() % OM_DE_DAGEN:
+        sys.exit(0)
     if "--altijd" in sys.argv:       # blijft draaien, checkt elke 24 uur
         while True:
             check()
