@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14213d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vamos">
+<title>Vamos · vluchten naar Spanje</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root{--nacht:#14213d;--zand:#f7f1e6;--zon:#ffb627;--koraal:#e4572e;--grijs:#6b7287;--wit:#fffdf8}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;background:var(--zand);color:var(--nacht);min-height:100vh}
+  header{background:var(--nacht);color:var(--wit);padding:calc(28px + env(safe-area-inset-top)) 20px 28px;position:relative;overflow:hidden}
+  header::after{content:"";position:absolute;width:220px;height:220px;border-radius:50%;background:var(--zon);right:-70px;top:-70px}
+  .wrap{max-width:520px;margin:0 auto;position:relative;z-index:1}
+  h1{font-size:44px;letter-spacing:-1.5px;line-height:1}
+  h1 span{color:var(--koraal)}
+  header p{opacity:.75;margin-top:6px;font-size:14px}
+  main{max-width:520px;margin:0 auto;padding:0 16px 40px;position:relative;z-index:2}
+  .filters{display:flex;gap:8px;overflow-x:auto;padding:18px 0 12px;scrollbar-width:none}
+  button{font:inherit;cursor:pointer;border:1.5px solid var(--nacht);background:transparent;color:var(--nacht);border-radius:99px;padding:7px 14px;font-size:13px;white-space:nowrap}
+  button[aria-pressed=true]{background:var(--nacht);color:var(--wit)}
+  .kaart{overflow:hidden;display:flex;background:var(--wit);border-radius:18px;margin-bottom:12px;box-shadow:0 6px 18px rgba(20,33,61,.09);text-decoration:none;color:inherit;transition:transform .15s}
+  .kaart:hover{transform:translateY(-2px)}
+  .route{flex:1;padding:16px 18px;min-width:0}
+  .codes{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:700;letter-spacing:.5px}
+  .lijn{flex:1;border-top:2px dashed #c9c4b8;position:relative;height:0}
+  .lijn::after{content:"✈\FE0E";position:absolute;left:50%;top:0;transform:translate(-50%,-50%);background:var(--wit);padding:0 6px;font-size:16px;color:var(--koraal)}
+  .info{font-size:13px;color:var(--grijs);margin-top:6px}
+  .stub{width:112px;border-left:2px dashed #ddd6c8;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;position:relative}
+  .stub::before,.stub::after{content:"";position:absolute;left:-10px;width:18px;height:18px;border-radius:50%;background:var(--zand)}
+  .stub::before{top:-9px}.stub::after{bottom:-9px}
+  .prijs{font-size:28px;font-weight:800}
+  .trend{font-size:11px;color:var(--grijs);text-align:center}
+  .daling{color:#1b7f4b;font-weight:700}
+  svg{margin-top:4px}
+  .top{background:var(--koraal);color:var(--wit)}
+  .top .info,.top .trend,.top .daling{color:var(--wit)}
+  .top .lijn{border-color:rgba(255,255,255,.55)}
+  .top .lijn::after{background:var(--koraal);color:var(--wit)}
+  .top .stub{border-color:rgba(255,255,255,.55)}
+  .label{display:inline-block;background:var(--zon);color:var(--nacht);font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;margin-bottom:8px}
+  .leeg{background:var(--wit);border-radius:18px;padding:28px;text-align:center;line-height:1.5}
+  .leeg input{margin-top:14px;max-width:100%}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Vamos<span>.</span></h1>
+  <p id="status">Prijzen laden…</p>
+</div></header>
+<main>
+  <nav class="filters" id="filters" aria-label="Filter op vliegveld"></nav>
+  <div id="lijst"></div>
+</main>
+<script>
+const NAMEN = {AMS:"Schiphol",NRN:"Weeze",FMO:"Münster",VLC:"Valencia",ALC:"Alicante"};
+let vluchten = [], filter = "alles";
+
+function leesCSV(tekst){
+  const rijen=[[]]; let veld="", quote=false;
+  for(let i=0;i<tekst.length;i++){
+    const c=tekst[i];
+    if(quote){ if(c=='"'&&tekst[i+1]=='"'){veld+='"';i++} else if(c=='"')quote=false; else veld+=c }
+    else if(c=='"')quote=true;
+    else if(c==','){rijen.at(-1).push(veld);veld=""}
+    else if(c=='\n'){rijen.at(-1).push(veld);veld="";rijen.push([])}
+    else if(c!='\r')veld+=c;
+  }
+  if(veld||rijen.at(-1).length)rijen.at(-1).push(veld);
+  const [kop,...rest]=rijen;
+  return rest.filter(r=>r.length==kop.length).map(r=>Object.fromEntries(kop.map((k,i)=>[k,r[i]])));
+}
+
+function verwerk(rijen){
+  const nu=new Date();
+  const vandaag=[nu.getFullYear(),nu.getMonth()+1,nu.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+  const groep={};
+  for(const r of rijen) if(r.heen>=vandaag) (groep[r.heen+r.terug+(r.van=="AMS")]??=[]).push(r);
+  vluchten=Object.values(groep).map(g=>{
+    g.sort((a,b)=>a.gecheckt.localeCompare(b.gecheckt));
+    return {...g.at(-1), historie:g.map(r=>+r.prijs)};
+  }).sort((a,b)=>a.heen.localeCompare(b.heen));
+  const laatst=rijen.map(r=>r.gecheckt).sort().at(-1);
+  document.getElementById("status").textContent = laatst
+    ? "Laatst gecheckt: "+new Date(laatst).toLocaleDateString("nl-NL",{day:"numeric",month:"long"})
+    : "Nog geen prijzen";
+  teken();
+}
+
+const datum=d=>new Date(d+"T12:00").toLocaleDateString("nl-NL",{weekday:"short",day:"numeric",month:"short"});
+const veilig=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+
+function grafiek(h){
+  if(h.length<2)return "";
+  const p=h.slice(-14), min=Math.min(...p), max=Math.max(...p);
+  const punten=p.map((v,i)=>`${i/(p.length-1)*70},${18-(max==min?.5:(v-min)/(max-min))*16}`).join(" ");
+  return `<svg width="70" height="20" aria-hidden="true"><polyline points="${punten}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+}
+
+// Link naar de maatschappij zelf; onbekend of gemengd = Google Flights.
+const SITES = {Transavia:"https://www.transavia.com/nl-NL/home/",Vueling:"https://www.vueling.com/nl",KLM:"https://www.klm.nl/"};
+function boekLink(v){
+  if(v.maatschappij=="Ryanair"){
+    const q=new URLSearchParams({adults:1,teens:0,children:0,infants:0,dateOut:v.heen,dateIn:v.terug,
+      isReturn:!!v.terug,originIata:v.van,destinationIata:v.naar});
+    return "https://www.ryanair.com/nl/nl/trip/flights/select?"+q;
+  }
+  if(SITES[v.maatschappij]) return SITES[v.maatschappij];
+  return v.link.startsWith("https://")?v.link:"https://www.google.com/travel/flights";
+}
+
+function kaart(v,top){
+  const h=v.historie, verschil=h.length>1?h.at(-1)-h.at(-2):0;
+  const trend=verschil<0?`<span class="daling">↓ €${-verschil}</span>`:verschil>0?`↑ €${verschil}`:"";
+  const link=boekLink(v);
+  return `<a class="kaart ${top?"top":""}" href="${veilig(link)}" target="_blank" rel="noopener">
+    <div class="route">
+      ${top?'<span class="label">Beste deal</span>':""}
+      <div class="codes">${veilig(v.van)}<i class="lijn"></i>${veilig(v.naar)}</div>
+      <div class="info">${veilig(NAMEN[v.van]||v.van)} → ${veilig(NAMEN[v.naar]||v.naar)}</div>
+      <div class="info">${datum(v.heen)}${v.terug?" – "+datum(v.terug):" · enkel"} · ${veilig(v.maatschappij)}</div>
+    </div>
+    <div class="stub"><div class="prijs">€${+v.prijs}</div><div class="trend">${trend}</div>${grafiek(h)}</div>
+  </a>`;
+}
+
+function teken(){
+  document.getElementById("filters").innerHTML=["alles","AMS","NRN","FMO","VLC","ALC"].map(f=>
+    `<button data-f="${f}" aria-pressed="${f==filter}">${NAMEN[f]||"Alles"}</button>`).join("");
+  const zicht=vluchten.filter(v=>filter=="alles"||v.van==filter||v.naar==filter);
+  const beste=zicht.reduce((a,b)=>!a||+b.prijs<+a.prijs?b:a,null);
+  document.getElementById("lijst").innerHTML = beste
+    ? kaart(beste,true)+zicht.filter(v=>v!==beste).map(v=>kaart(v)).join("")
+    : '<div class="leeg">Geen vluchten voor deze keuze.</div>';
+}
+
+document.getElementById("filters").onclick=e=>{ if(e.target.dataset.f){filter=e.target.dataset.f;teken()} };
+
+async function start(){
+  const bronnen=[];
+  // Op GitHub Pages: haal de nieuwste prijzen direct uit de repository.
+  if(location.hostname.endsWith(".github.io")){
+    const gebruiker=location.hostname.split(".")[0], repo=location.pathname.split("/")[1];
+    bronnen.push(`https://raw.githubusercontent.com/${gebruiker}/${repo}/main/prijzen.csv`);
+  }
+  bronnen.push("prijzen.csv");
+  for(const bron of bronnen){
+    try{
+      const r=await fetch(bron,{cache:"no-store"});
+      if(r.ok) return verwerk(leesCSV(await r.text()));
+    }catch(e){}
+  }
+  document.getElementById("status").textContent="Nog geen prijzen";
+  document.getElementById("lijst").innerHTML='<div class="leeg">Kies je <b>prijzen.csv</b> uit de map vluchten.<br><input type="file" accept=".csv" id="kies"></div>';
+  document.getElementById("kies").onchange=async e=>verwerk(leesCSV(await e.target.files[0].text()));
+}
+start();
+</script>
+</body>
+</html>
