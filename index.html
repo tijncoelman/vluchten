@@ -44,6 +44,16 @@
   .top .stub{border-color:rgba(255,255,255,.55)}
   .label{display:inline-block;background:var(--zon);color:var(--nacht);font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;margin-bottom:8px}
   .leeg{background:var(--wit);border-radius:18px;padding:28px;text-align:center;line-height:1.5}
+  .zoek{background:var(--wit);border-radius:18px;padding:16px;margin-bottom:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px;box-shadow:0 6px 18px rgba(20,33,61,.09)}
+  .zoek label{font-size:12px;color:var(--grijs);display:flex;flex-direction:column;gap:4px;min-width:0}
+  .zoek input,.zoek select{font:inherit;font-size:16px;color:var(--nacht);background:var(--zand);border:0;border-radius:10px;padding:9px;width:100%;min-width:0;height:42px}
+  .zoek a,.zoek button{text-align:center;text-decoration:none;border-radius:99px;padding:10px;font-size:13px;font-weight:700}
+  .zoek a{background:var(--nacht);color:var(--wit)}
+  .zoek a.ry{background:var(--zon);color:var(--nacht)}
+  .zoek button{grid-column:1/-1;font-weight:400}
+  .opties{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 4px 14px}
+  .opties a,.zoek .meer a{background:var(--wit);color:var(--nacht);border:1px solid #ddd6c8;border-radius:99px;padding:6px 11px;font-size:12px;text-decoration:none;font-weight:400}
+  .zoek .meer{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--grijs)}
   .leeg input{margin-top:14px;max-width:100%}
 </style>
 </head>
@@ -54,6 +64,17 @@
 </div></header>
 <main>
   <nav class="filters" id="filters" aria-label="Filter op vliegveld"></nav>
+  <form class="zoek" id="zoek">
+    <label>Van<select id="van"><option value="AMS">Schiphol</option><option value="NRN">Weeze</option><option value="FMO">Münster</option></select></label>
+    <label>Naar<select id="naar"><option value="ALC">Alicante</option><option value="VLC">Valencia</option></select></label>
+    <label>Heen<input type="date" id="heen"></label>
+    <label>Terug (leeg = enkel)<input type="date" id="terug"></label>
+    <a id="google" target="_blank" rel="noopener">Zoek op Google Flights</a>
+    <a id="ryanair" class="ry" target="_blank" rel="noopener">Zoek op Ryanair</a>
+    <div class="meer">Vergelijk:<a id="skyscanner" target="_blank" rel="noopener">Skyscanner</a><a id="kayak" target="_blank" rel="noopener">Kayak</a></div>
+    <div class="meer">Maatschappij:<a href="https://www.klm.nl/" target="_blank" rel="noopener">KLM</a><a href="https://www.transavia.com/nl-NL/home/" target="_blank" rel="noopener">Transavia</a><a href="https://www.easyjet.com/nl" target="_blank" rel="noopener">easyJet</a><a href="https://www.vueling.com/nl" target="_blank" rel="noopener">Vueling</a></div>
+    <button type="button" id="wis">Wis datums</button>
+  </form>
   <div id="lijst"></div>
 </main>
 <script>
@@ -102,7 +123,7 @@ function grafiek(h){
 }
 
 // Link naar de maatschappij zelf; onbekend of gemengd = Google Flights.
-const SITES = {Transavia:"https://www.transavia.com/nl-NL/home/",Vueling:"https://www.vueling.com/nl",KLM:"https://www.klm.nl/"};
+const SITES = {easyJet:"https://www.easyjet.com/nl",Transavia:"https://www.transavia.com/nl-NL/home/",Vueling:"https://www.vueling.com/nl",KLM:"https://www.klm.nl/"};
 function boekLink(v){
   if(v.maatschappij=="Ryanair"){
     const q=new URLSearchParams({adults:1,teens:0,children:0,infants:0,dateOut:v.heen,dateIn:v.terug,
@@ -111,6 +132,14 @@ function boekLink(v){
   }
   if(SITES[v.maatschappij]) return SITES[v.maatschappij];
   return v.link.startsWith("https://")?v.link:"https://www.google.com/travel/flights";
+}
+
+function opties(v){
+  let lijst=[];
+  try{ lijst=JSON.parse(v.opties||"[]") }catch(e){}
+  if(lijst.length<2) return "";
+  return '<div class="opties">'+lijst.map(([m,p])=>
+    `<a href="${veilig(boekLink({...v,maatschappij:m}))}" target="_blank" rel="noopener">${veilig(m)} <b>€${+p}</b></a>`).join("")+'</div>';
 }
 
 function kaart(v,top){
@@ -125,20 +154,44 @@ function kaart(v,top){
       <div class="info">${datum(v.heen)}${v.terug?" – "+datum(v.terug):" · enkel"} · ${veilig(v.maatschappij)}</div>
     </div>
     <div class="stub"><div class="prijs">€${+v.prijs}</div><div class="trend">${trend}</div>${grafiek(h)}</div>
-  </a>`;
+  </a>`+opties(v);
 }
 
 function teken(){
   document.getElementById("filters").innerHTML=["alles","AMS","NRN","FMO","VLC","ALC"].map(f=>
     `<button data-f="${f}" aria-pressed="${f==filter}">${NAMEN[f]||"Alles"}</button>`).join("");
-  const zicht=vluchten.filter(v=>filter=="alles"||v.van==filter||v.naar==filter);
+  const gekozen=$("heen").value;
+  const zicht=vluchten.filter(v=>(filter=="alles"||v.van==filter||v.naar==filter)
+    && (!gekozen || Math.abs(new Date(v.heen)-new Date(gekozen))<=7*864e5));
   const beste=zicht.reduce((a,b)=>!a||+b.prijs<+a.prijs?b:a,null);
   document.getElementById("lijst").innerHTML = beste
     ? kaart(beste,true)+zicht.filter(v=>v!==beste).map(v=>kaart(v)).join("")
-    : '<div class="leeg">Geen vluchten voor deze keuze.</div>';
+    : '<div class="leeg">Geen gevolgde vluchten rond deze datum. Gebruik de zoekknoppen hierboven voor live prijzen.</div>';
 }
 
 document.getElementById("filters").onclick=e=>{ if(e.target.dataset.f){filter=e.target.dataset.f;teken()} };
+
+const $=id=>document.getElementById(id);
+function zoekLinks(){
+  const van=$("van").value, naar=$("naar").value, heen=$("heen").value, terug=$("terug").value;
+  let vraag=`Flights from ${van} to ${naar}`;
+  if(heen) vraag+=` on ${heen}`+(terug?` through ${terug}`:" one way");
+  const kort=d=>d.slice(2).replaceAll("-","");
+  $("skyscanner").href="https://www.skyscanner.nl/transport/vluchten/"+`${van}/${naar}/`.toLowerCase()+(heen?kort(heen)+"/"+(terug?kort(terug)+"/":""):"");
+  $("kayak").href=`https://www.kayak.nl/flights/${van}-${naar}`+(heen?`/${heen}`+(terug?`/${terug}`:""):"");
+  $("google").href="https://www.google.com/travel/flights?hl=nl&curr=EUR&q="+encodeURIComponent(vraag);
+  $("ryanair").href=heen?boekLink({maatschappij:"Ryanair",van,naar,heen,terug,link:""}):"https://www.ryanair.com/nl/nl";
+}
+const nu=new Date(), min=new Date(nu-nu.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+$("heen").min=$("terug").min=min;
+$("zoek").oninput=()=>{
+  $("terug").min=$("heen").value||min;
+  if($("terug").value && $("terug").value<$("heen").value) $("terug").value="";
+  zoekLinks(); teken();
+};
+$("zoek").onsubmit=e=>e.preventDefault();
+$("wis").onclick=()=>{$("heen").value=$("terug").value="";zoekLinks();teken()};
+zoekLinks();
 
 async function start(){
   const bronnen=[];

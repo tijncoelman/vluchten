@@ -27,7 +27,7 @@ ALLEEN_DIRECT = True     # geen overstappen
 API_KEY = os.environ.get("SERPAPI_KEY", "")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 BESTAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prijzen.csv")
-KOLOMMEN = ["gecheckt", "heen", "terug", "prijs", "van", "naar", "maatschappij", "link"]
+KOLOMMEN = ["gecheckt", "heen", "terug", "prijs", "van", "naar", "maatschappij", "link", "opties"]
 
 
 def datums():
@@ -72,6 +72,11 @@ def goedkoopste(data):
     if not vluchten:
         return None
     beste = min(vluchten, key=lambda v: v["price"])
+    naam = lambda v: " + ".join(sorted({d["airline"] for d in v["flights"]}))
+    per_maatschappij = {}
+    for v in sorted(vluchten, key=lambda v: v["price"]):
+        if v.get("flights"):
+            per_maatschappij.setdefault(naam(v), v["price"])
     delen = beste["flights"]
     return {
         "prijs": beste["price"],
@@ -79,6 +84,7 @@ def goedkoopste(data):
         "naar": delen[-1]["arrival_airport"]["id"],
         "maatschappij": " + ".join(sorted({d["airline"] for d in delen})),
         "link": data.get("search_metadata", {}).get("google_flights_url", ""),
+        "opties": json.dumps(list(per_maatschappij.items())[:5]),
     }
 
 
@@ -91,6 +97,21 @@ def vorige_laagste():
                 sleutel = (rij["heen"], rij["terug"], rij["van"] == "AMS")
                 laagste[sleutel] = min(int(rij["prijs"]), laagste.get(sleutel, 10**9))
     return laagste
+
+
+def werk_kolommen_bij():
+    """Voegt nieuwe kolommen toe aan een prijzen.csv van een oudere versie."""
+    if not os.path.exists(BESTAND):
+        return
+    with open(BESTAND, newline="", encoding="utf-8") as f:
+        lezer = csv.DictReader(f)
+        if lezer.fieldnames == KOLOMMEN:
+            return
+        rijen = list(lezer)
+    with open(BESTAND, "w", newline="", encoding="utf-8") as f:
+        schrijver = csv.DictWriter(f, fieldnames=KOLOMMEN, restval="")
+        schrijver.writeheader()
+        schrijver.writerows(rijen)
 
 
 def bewaar(rij):
@@ -118,6 +139,7 @@ def meld(tekst, link):
 
 
 def check():
+    werk_kolommen_bij()
     eerder = vorige_laagste()
     gelukt = 0
     for (heen, terug), van in product(datums(), VANAF):
