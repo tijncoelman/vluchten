@@ -54,7 +54,15 @@
   .opties{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 4px 14px}
   .opties a,.zoek .meer a{background:var(--wit);color:var(--nacht);border:1px solid #ddd6c8;border-radius:99px;padding:6px 11px;font-size:12px;text-decoration:none;font-weight:400}
   .zoek .meer{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--grijs)}
-  #filters,#lijst{display:none}
+  #filters,#lijst,#resultaat{display:none}
+  body.res #zoek{display:none}
+  body.res #lijst,body.res #resultaat{display:block}
+  #resultaat{padding:16px 0 12px}
+  #resultaat h2{font-size:18px;margin:12px 0 2px}
+  #resultaat p{font-size:13px;color:var(--grijs)}
+  #resultaat .knoppen{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  #resultaat .knoppen a{background:var(--nacht);color:var(--wit);border-radius:99px;padding:7px 13px;font-size:12px;text-decoration:none}
+  .zoek .toon{grid-column:1/-1;background:var(--koraal);border-color:var(--koraal);color:var(--wit);font-weight:700;font-size:15px;padding:12px}
   .zoek{margin-top:16px}
   .leeg input{margin-top:14px;max-width:100%}
 </style>
@@ -71,12 +79,14 @@
     <label>Naar<select id="naar"><option value="ALC">Alicante</option><option value="VLC">Valencia</option></select></label>
     <label>Heen<input type="date" id="heen"></label>
     <label>Terug (leeg = enkel)<input type="date" id="terug"></label>
+    <button type="submit" class="toon">Toon vluchten</button>
     <a id="google" target="_blank" rel="noopener">Zoek op Google Flights</a>
     <a id="ryanair" class="ry" target="_blank" rel="noopener">Zoek op Ryanair</a>
     <div class="meer">Vergelijk:<a id="skyscanner" target="_blank" rel="noopener">Skyscanner</a><a id="kayak" target="_blank" rel="noopener">Kayak</a></div>
     <div class="meer">Maatschappij:<a href="https://www.klm.nl/" target="_blank" rel="noopener">KLM</a><a href="https://www.transavia.com/nl-NL/home/" target="_blank" rel="noopener">Transavia</a><a href="https://www.easyjet.com/nl" target="_blank" rel="noopener">easyJet</a><a href="https://www.vueling.com/nl" target="_blank" rel="noopener">Vueling</a></div>
     <button type="button" id="wis">Wis datums</button>
   </form>
+  <div id="resultaat"></div>
   <div id="lijst"></div>
 </main>
 <script>
@@ -160,18 +170,33 @@ function kaart(v,top){
 }
 
 function teken(){
-  document.getElementById("filters").innerHTML=["alles","AMS","NRN","FMO","VLC","ALC"].map(f=>
-    `<button data-f="${f}" aria-pressed="${f==filter}">${NAMEN[f]||"Alles"}</button>`).join("");
-  const gekozen=$("heen").value;
-  const zicht=vluchten.filter(v=>(filter=="alles"||v.van==filter||v.naar==filter)
-    && (!gekozen || Math.abs(new Date(v.heen)-new Date(gekozen))<=7*864e5));
+  const van=$("van").value, naar=$("naar").value, heen=$("heen").value;
+  const rond=vluchten.filter(v=>!heen || Math.abs(new Date(v.heen)-new Date(heen))<=7*864e5);
+  let zicht=rond.filter(v=>v.van==van && v.naar==naar), uitleg="";
+  if(!zicht.length && rond.length){
+    zicht=rond;
+    uitleg="Voor deze route is niks opgeslagen. Dit zijn andere vluchten rond je datum:";
+  }else if(!zicht.length){
+    uitleg="Voor deze datum zijn geen prijzen opgeslagen. Zoek live via de knoppen.";
+  }
+  const knoppen=[["google","Google Flights"],["ryanair","Ryanair"],["skyscanner","Skyscanner"],["kayak","Kayak"]]
+    .map(([id,naam])=>`<a href="${veilig($(id).href)}" target="_blank" rel="noopener">${naam}</a>`).join("");
+  $("resultaat").innerHTML=`<button type="button" id="terugknop">← Aanpassen</button>
+    <h2>${NAMEN[van]} → ${NAMEN[naar]}</h2>
+    <p>${heen?datum(heen)+($("terug").value?" – "+datum($("terug").value):" · enkel"):"Alle datums"}</p>
+    <div class="knoppen">${knoppen}</div>
+    ${uitleg?`<p style="margin-top:12px">${uitleg}</p>`:""}`;
+  $("terugknop").onclick=()=>{location.hash=""};
   const beste=zicht.reduce((a,b)=>!a||+b.prijs<+a.prijs?b:a,null);
-  document.getElementById("lijst").innerHTML = beste
-    ? kaart(beste,true)+zicht.filter(v=>v!==beste).map(v=>kaart(v)).join("")
-    : '<div class="leeg">Geen gevolgde vluchten rond deze datum. Gebruik de zoekknoppen hierboven voor live prijzen.</div>';
+  $("lijst").innerHTML=beste?kaart(beste,true)+zicht.filter(v=>v!==beste).map(v=>kaart(v)).join(""):"";
 }
 
-document.getElementById("filters").onclick=e=>{ if(e.target.dataset.f){filter=e.target.dataset.f;teken()} };
+function pagina(){
+  document.body.classList.toggle("res",location.hash=="#vluchten");
+  teken(); scrollTo(0,0);
+}
+addEventListener("hashchange",pagina);
+
 
 const $=id=>document.getElementById(id);
 function zoekLinks(){
@@ -191,9 +216,10 @@ $("zoek").oninput=()=>{
   if($("terug").value && $("terug").value<$("heen").value) $("terug").value="";
   zoekLinks(); teken();
 };
-$("zoek").onsubmit=e=>e.preventDefault();
+$("zoek").onsubmit=e=>{e.preventDefault();zoekLinks();location.hash="vluchten"};
 $("wis").onclick=()=>{$("heen").value=$("terug").value="";zoekLinks();teken()};
 zoekLinks();
+document.body.classList.toggle("res",location.hash=="#vluchten");
 
 async function start(){
   const bronnen=[];
@@ -210,8 +236,7 @@ async function start(){
     }catch(e){}
   }
   document.getElementById("status").textContent="Nog geen prijzen";
-  document.getElementById("lijst").innerHTML='<div class="leeg">Kies je <b>prijzen.csv</b> uit de map vluchten.<br><input type="file" accept=".csv" id="kies"></div>';
-  document.getElementById("kies").onchange=async e=>verwerk(leesCSV(await e.target.files[0].text()));
+  teken();
 }
 start();
 </script>
